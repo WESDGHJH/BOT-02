@@ -259,7 +259,7 @@ try:
                                 with zipfile.ZipFile(orig_sub, 'r') as zip_ref:
                                     zip_ref.extractall("temp_zip")
                                 for file in os.listdir("temp_zip"):
-                                    if file.lower().endswith(('.ass', '.srt')):
+                                    if file.lower().endswith(('.ass', '.ssa', '.srt', '.vtt')):
                                         orig_sub = os.path.join("temp_zip", file)
                                         break
                             except: pass
@@ -267,6 +267,17 @@ try:
                         ext = os.path.splitext(orig_sub)[1]
                         sub_path = f"safe_sub{ext}"
                         shutil.move(orig_sub, sub_path)
+                        # libass (subtitles filter) sirf ASS/SSA/SRT padh sakta hai - WebVTT ko ASS mein convert
+                        if ext.lower() == '.vtt':
+                            try:
+                                conv_out = "safe_sub.ass"
+                                conv = await asyncio.create_subprocess_exec(
+                                    'ffmpeg', '-y', '-i', sub_path, conv_out,
+                                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                                await conv.wait()
+                                if conv.returncode == 0 and os.path.exists(conv_out) and os.path.getsize(conv_out) > 0:
+                                    sub_path = conv_out
+                            except: pass
                 except Exception as e:
                     await send_error_to_telegram(app, msg_id, f"Subtitle Download Error:\n{e}")
                     await app.stop()
@@ -337,14 +348,23 @@ try:
             codec = str(USER_SETTINGS.get('codec') or 'libx264').split()[0]
             audiocodec = str(USER_SETTINGS.get('audiocodec') or 'copy').split()[0]
             audio_bitrate = USER_SETTINGS.get('audio') or 'Original'
-            tune = USER_SETTINGS.get('tune') or 'None'
+            # Tune sanitize: ffmpeg sirf in values ko maanta hai (case-insensitive).
+            # BUG FIX (2026-12-24): pehle `tune != "None"` (capital N) check tha,
+            # isliye `/tune none` (chhota) save karne par bhi `-tune none` ffmpeg ko
+            # jaata tha -> "Error while opening encoder" + valid tune list print!
+            _VALID_TUNES = {'film', 'animation', 'grain', 'stillimage',
+                            'psnr', 'ssim', 'fastdecode', 'zerolatency'}
+            _tune_parts = str(USER_SETTINGS.get('tune') or '').split()
+            tune = _tune_parts[0].lower() if _tune_parts else ''
+            if tune not in _VALID_TUNES:
+                tune = ''  # none/None/invalid/galat-kuch bhi -> skip
             bit_depth = USER_SETTINGS.get('bit') or '8bit'
             fps = USER_SETTINGS.get('fps') or 'Original'
             
             v_args = ['-c:v', codec, '-preset', preset]
             if codec != 'copy':
                 v_args.extend(['-crf', crf])
-                if tune and tune != "None": v_args.extend(['-tune', str(tune).split()[0]])
+                if tune: v_args.extend(['-tune', tune])
                 if bit_depth and '10bit' in str(bit_depth): v_args.extend(['-pix_fmt', 'yuv420p10le'])
                 elif bit_depth and '8bit' in str(bit_depth): v_args.extend(['-pix_fmt', 'yuv420p'])
                 else: v_args.extend(['-pix_fmt', 'yuv420p'])
