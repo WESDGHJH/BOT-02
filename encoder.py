@@ -1,4 +1,4 @@
-import os, sys, time, asyncio, json, base64, shutil, traceback, ast, zipfile, inspect, subprocess
+import os, sys, time, asyncio, json, base64, shutil, traceback, ast, zipfile, inspect, subprocess, html
 import urllib.request
 
 # 🚨 GUARANTEED EMERGENCY ALERT SYSTEM 🚨
@@ -343,8 +343,10 @@ try:
             print(f"-------------------------------------")
 
             # Parse user settings safely with default fallbacks
-            crf = str(USER_SETTINGS.get('crf') or '30').split()[0]
-            preset = str(USER_SETTINGS.get('preset') or 'veryfast').split()[0]
+            # NOTE (2026-12-30): NEW DEFAULTS — CRF 21 / preset slow / 10bit
+            # (user: "crf - 21, preset - slow aur bit ko 10bit default set kardo")
+            crf = str(USER_SETTINGS.get('crf') or '21').split()[0]
+            preset = str(USER_SETTINGS.get('preset') or 'slow').split()[0]
             codec = str(USER_SETTINGS.get('codec') or 'libx264').split()[0]
             audiocodec = str(USER_SETTINGS.get('audiocodec') or 'copy').split()[0]
             audio_bitrate = USER_SETTINGS.get('audio') or 'Original'
@@ -358,7 +360,7 @@ try:
             tune = _tune_parts[0].lower() if _tune_parts else ''
             if tune not in _VALID_TUNES:
                 tune = ''  # none/None/invalid/galat-kuch bhi -> skip
-            bit_depth = USER_SETTINGS.get('bit') or '8bit'
+            bit_depth = USER_SETTINGS.get('bit') or '10bit'
             fps = USER_SETTINGS.get('fps') or 'Original'
             
             v_args = ['-c:v', codec, '-preset', preset]
@@ -569,9 +571,9 @@ try:
                 target_chat = int(DUMP_ID) if DUMP_ID != "none" else CHAT_ID
                 thread = int(THREAD_ID) if THREAD_ID != "none" else None
                 
-                cap = f"✅ {TASK_TYPE.upper()} COMPLETE\n📦 File: `{RENAME}`"
-                if USER_ID:
-                    cap += f"\n👤 **Requested By:** [User](tg://user?id={USER_ID})"
+                # Completion caption — sirf BOLD FILE NAME, koi prefix nahi
+                # (user: "File: prefix remove — bass name rahe")
+                cap = f"<b>{html.escape(str(RENAME))}</b>"
                 
                 try:
                     if up_format == "video":
