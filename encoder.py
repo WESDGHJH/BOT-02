@@ -557,13 +557,23 @@ try:
                             tf.write(base64.b64decode(thumb_data))
                     except Exception:
                         thumb_data = None
-                if not thumb_data and USER_SETTINGS.get('auto_thumb') == 'ON':
+                if not thumb_data:
+                    dur_t = await get_duration(output)
+                    seek_t = max(10, int(dur_t * 0.30)) if dur_t > 30 else (max(1, int(dur_t * 0.40)) if dur_t > 2 else 0)
+                    cmd_thumb = ['ffmpeg', '-y', '-ss', str(seek_t), '-i', output, '-vf', 'thumbnail=n=15,scale=320:-1', '-frames:v', '1', '-q:v', '2', thumb_path]
+                    t_proc = await asyncio.create_subprocess_exec(*cmd_thumb, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                    await t_proc.wait()
+                    if not os.path.exists(thumb_path):
+                        cmd_thumb_fb = ['ffmpeg', '-y', '-ss', str(seek_t), '-i', output, '-vf', 'scale=320:-1', '-vframes', '1', '-q:v', '2', thumb_path]
+                        t_proc2 = await asyncio.create_subprocess_exec(*cmd_thumb_fb, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                        await t_proc2.wait()
+                elif False:
                     cmd_thumb = ['ffmpeg', '-y', '-ss', '00:00:05', '-i', output, '-vf', 'scale=320:-1', '-vframes', '1', thumb_path]
                     t_proc = await asyncio.create_subprocess_exec(*cmd_thumb, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
                     await t_proc.wait()
                 has_thumb = os.path.exists(thumb_path)
 
-                if has_thumb and TASK_TYPE != "compress":
+                if has_thumb and bool(thumb_data) and TASK_TYPE != "compress":
                     ext = os.path.splitext(output)[1].lower()
                     final_out = output + ".tmp"
                     if ext == ".mkv":
