@@ -361,14 +361,17 @@ try:
             if tune not in _VALID_TUNES:
                 tune = ''  # none/None/invalid/galat-kuch bhi -> skip
             bit_depth = USER_SETTINGS.get('bit') or '10bit'
+            # bit normalise (user complaint "bit sahi se nahi"): "/bit 10" jaisi
+            # stored value "10" par purana check ('10bit' in '10') FAIL hota
+            # tha -> chup-chaap 8bit. Ab "10"/"10-bit"/"10 bit"/"10BIT" sab = 10bit.
+            _bd = str(bit_depth).strip().lower().replace('-', '').replace(' ', '')
             fps = USER_SETTINGS.get('fps') or 'Original'
             
             v_args = ['-c:v', codec, '-preset', preset]
             if codec != 'copy':
                 v_args.extend(['-crf', crf])
                 if tune: v_args.extend(['-tune', tune])
-                if bit_depth and '10bit' in str(bit_depth): v_args.extend(['-pix_fmt', 'yuv420p10le'])
-                elif bit_depth and '8bit' in str(bit_depth): v_args.extend(['-pix_fmt', 'yuv420p'])
+                if _bd in ('10', '10bit'): v_args.extend(['-pix_fmt', 'yuv420p10le'])
                 else: v_args.extend(['-pix_fmt', 'yuv420p'])
                 if fps and fps != "Original": v_args.extend(['-r', str(fps).split()[0]])
                 
