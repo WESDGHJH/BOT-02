@@ -103,6 +103,7 @@ try:
     API_HASH = USER_SETTINGS.get('__api_hash', API_HASH)
     BOT_TOKEN = USER_SETTINGS.get('__bot_token', BOT_TOKEN)
     TASK_GID = str(USER_SETTINGS.get('__gid', '') or '').strip()
+    VIDEO_SIZE = int(USER_SETTINGS.get('__vsize') or 0)
 
     if API_ID == 0 or not API_HASH or not BOT_TOKEN:
         raise ValueError("GitHub Credentials missing! Could not retrieve API_ID or BOT_TOKEN.")
@@ -132,20 +133,22 @@ try:
         now = time.time()
         if now - last_edit_time > 5 or current == total:
             try:
-                perc = (current / total) * 100 if total > 0 else 0
+                eff_total = total if total > 0 else (VIDEO_SIZE if "Downloading Video" in str(action_text) else 0)
+                perc = min(100.0, (current / eff_total) * 100) if eff_total > 0 else 0.0
                 bar_length = 10
                 filled = int((perc / 100) * bar_length)
                 bar = "▰" * filled + "▱" * (bar_length - filled)
                 
                 cancel_kb = InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="cancel_cloud_task_cloud")]])
                 cancel_line = f"\n▸ /cancel_{TASK_GID}" if TASK_GID else ""
-                if total > 0:
-                    prog_block = (
-                        f"▸ <i>ᴘʀᴏɢ  :</i> <code>{bar}</code> {perc:.1f}%\n"
-                        f"▸ <i>ᴅᴀᴛᴀ  :</i> <code>{current/(1024*1024):.1f} MB / {total/(1024*1024):.1f} MB</code>"
-                    )
-                else:
-                    prog_block = f"▸ <i>ᴅᴀᴛᴀ  :</i> <code>{current/(1024*1024):.1f} MB</code>"
+                data_str = (
+                    f"{current/(1024*1024):.1f} MB / {eff_total/(1024*1024):.1f} MB"
+                    if eff_total > 0 else f"{current/(1024*1024):.1f} MB"
+                )
+                prog_block = (
+                    f"▸ <i>ᴘʀᴏɢ  :</i> <code>{bar}</code> {perc:.1f}%\n"
+                    f"▸ <i>ᴅᴀᴛᴀ  :</i> <code>{data_str}</code>"
+                )
                 text = (
                     f"㊂ <b>𝐂ʟᴏᴜᴅ 𝐍ᴏᴅᴇ • 𝐏ʀᴏᴄᴇꜱꜱɪɴɢ</b>\n"
                     f"━━━━━━━━━━━━━━━━━━━❍\n"
