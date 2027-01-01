@@ -29,7 +29,7 @@ if ":::" in _raw_dump:
             decoded_json_str = safe_b64_decode(raw_set)
             _settings = json.loads(decoded_json_str)
             _bot_token = _settings.get('__bot_token', _bot_token)
-        except: pass
+        except Exception: pass
 
 def emergency_alert(msg):
     if _bot_token and _chat_id_str != "0" and _chat_id_str != "none":
@@ -39,7 +39,7 @@ def emergency_alert(msg):
             data = json.dumps(payload).encode('utf-8')
             req = urllib.request.Request(url, data=data, headers={'Content-Type': 'application/json'})
             urllib.request.urlopen(req, timeout=10)
-        except: pass
+        except Exception: pass
 
 try:
     import pyrogram.utils
@@ -53,6 +53,7 @@ try:
     pyrogram.utils.get_peer_type = patched_get_peer_type
 
     from pyrogram import Client
+    from pyrogram.enums import ParseMode
     from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
     API_ID_STR = os.getenv("API_ID", "0").strip()
@@ -101,6 +102,7 @@ try:
     API_ID = int(USER_SETTINGS.get('__api_id', API_ID))
     API_HASH = USER_SETTINGS.get('__api_hash', API_HASH)
     BOT_TOKEN = USER_SETTINGS.get('__bot_token', BOT_TOKEN)
+    TASK_GID = str(USER_SETTINGS.get('__gid', '') or '').strip()
 
     if API_ID == 0 or not API_HASH or not BOT_TOKEN:
         raise ValueError("GitHub Credentials missing! Could not retrieve API_ID or BOT_TOKEN.")
@@ -123,7 +125,7 @@ try:
         proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         stdout, _ = await proc.communicate()
         try: return float(stdout.decode().strip())
-        except: return 0.0
+        except Exception: return 0.0
 
     async def progress_bar(current, total, app, msg_id, action_text):
         global last_edit_time
@@ -136,23 +138,30 @@ try:
                 bar = "▰" * filled + "▱" * (bar_length - filled)
                 
                 cancel_kb = InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="cancel_cloud_task_cloud")]])
+                cancel_line = f"\n▸ /cancel_{TASK_GID}" if TASK_GID else ""
+                if total > 0:
+                    prog_block = (
+                        f"▸ <i>ᴘʀᴏɢ  :</i> <code>{bar}</code> {perc:.1f}%\n"
+                        f"▸ <i>ᴅᴀᴛᴀ  :</i> <code>{current/(1024*1024):.1f} MB / {total/(1024*1024):.1f} MB</code>"
+                    )
+                else:
+                    prog_block = f"▸ <i>ᴅᴀᴛᴀ  :</i> <code>{current/(1024*1024):.1f} MB</code>"
                 text = (
-                    f"『 ☁️ 𝗖 𝗟 𝗢 𝗨 𝗗   𝗡 𝗢 𝗗 𝗘 』\n"
-                    f"╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n"
-                    f"〚 𝗙𝗶𝗹𝗲 〛 `{RENAME}`\n"
-                    f"〚 𝗧𝗮𝘀𝗸 〛 {action_text}\n"
-                    f"〚 𝗟𝗼𝗮𝗱 〛 {bar} {perc:.1f}%\n"
-                    f"〚 𝗦𝗶𝘇𝗲 〛 {current/(1024*1024):.1f} MB ⌁ {total/(1024*1024):.1f} MB\n"
-                    f"╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n"
-                    f"⚡Zoro 𝘌𝗻𝗴𝗶𝗻𝗲 𝘙𝘂𝗻𝗻𝗶𝗻𝗴"
+                    f"㊂ <b>𝐂ʟᴏᴜᴅ 𝐍ᴏᴅᴇ • 𝐏ʀᴏᴄᴇꜱꜱɪɴɢ</b>\n"
+                    f"━━━━━━━━━━━━━━━━━━━❍\n"
+                    f" 〠 <code>{html.escape(str(RENAME))}</code>\n\n"
+                    f"▸ <i>ꜱᴛᴀɢᴇ :</i> {html.escape(str(action_text))}\n"
+                    f"{prog_block}{cancel_line}\n"
+                    f"━━━━━━━━━━━━━━━━━━━❍\n"
+                    f"⟡ <i>ꜱᴘᴇᴇᴅ / ᴇɴɢɪɴᴇ :</i> ᴏɴʟɪɴᴇ"
                 )
-                await app.edit_message_text(CHAT_ID, msg_id, text, reply_markup=cancel_kb)
+                await app.edit_message_text(CHAT_ID, msg_id, text, reply_markup=cancel_kb, parse_mode=ParseMode.HTML)
                 last_edit_time = now
-            except: pass
+            except Exception: pass
 
     async def send_error_to_telegram(app, msg_id, error_msg):
         try: await app.edit_message_text(CHAT_ID, msg_id, f"❌ **Cloud Worker Error:**\n\n`{error_msg[-1000:]}`")
-        except: pass
+        except Exception: pass
 
     # Smart fallback media uploader
     async def safe_send_media(app, media_type, chat_id, thread, file_path, thumb_path, cap, has_thumb, progress_bar, msg_id, action_text):
@@ -224,7 +233,7 @@ try:
         if STATUS_MSG_ID and str(STATUS_MSG_ID).isdigit():
             msg_id = int(STATUS_MSG_ID)
             try: await app.edit_message_text(CHAT_ID, msg_id, f"⚙️ Worker Triggered: Preparing...\n📦 File: `{RENAME}`", reply_markup=cancel_kb)
-            except:
+            except Exception:
                 status_msg = await app.send_message(CHAT_ID, f"⚙️ Worker Triggered: Preparing...\n📦 File: `{RENAME}`", reply_markup=cancel_kb)
                 msg_id = status_msg.id
         else:
@@ -262,7 +271,7 @@ try:
                                     if file.lower().endswith(('.ass', '.ssa', '.srt', '.vtt')):
                                         orig_sub = os.path.join("temp_zip", file)
                                         break
-                            except: pass
+                            except Exception: pass
                                         
                         ext = os.path.splitext(orig_sub)[1]
                         sub_path = f"safe_sub{ext}"
@@ -277,7 +286,7 @@ try:
                                 await conv.wait()
                                 if conv.returncode == 0 and os.path.exists(conv_out) and os.path.getsize(conv_out) > 0:
                                     sub_path = conv_out
-                            except: pass
+                            except Exception: pass
                 except Exception as e:
                     await send_error_to_telegram(app, msg_id, f"Subtitle Download Error:\n{e}")
                     await app.stop()
@@ -291,14 +300,14 @@ try:
             wm_font_color = USER_SETTINGS.get('wm_font_color', 'white')
 
             if wm_status == 'ON':
-                if wm_type == 'image' and LOGO_ID != "none":
+                if wm_type == 'image' and LOGO_ID and str(LOGO_ID).lower() != "none":
                     try:
                         orig_logo = await app.download_media(LOGO_ID, progress=progress_bar, progress_args=(app, msg_id, "📥 Downloading Logo"))
                         if orig_logo:
                             ext = os.path.splitext(orig_logo)[1]
                             logo_path = f"safe_logo{ext}"
                             shutil.move(orig_logo, logo_path)
-                    except: pass
+                    except Exception: pass
                 elif wm_type == 'text' and wm_text:
                     logo_path = None
             
@@ -323,6 +332,8 @@ try:
                             user_fonts = os.path.join(os.path.expanduser("~"), ".fonts")
                             os.makedirs(user_fonts, exist_ok=True)
                             shutil.copy2(font_dest, os.path.join(user_fonts, fname))
+                            if os.path.exists("Fonts"):
+                                shutil.copy2(font_dest, os.path.join("Fonts", fname))
                             print(f"Downloaded font: {fname}")
                         else:
                             print(f"Font getFile failed ({fname}): {json.dumps(data)}")
@@ -391,7 +402,7 @@ try:
                 p_w = await asyncio.create_subprocess_exec(*cmd_w, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
                 out_w, _ = await p_w.communicate()
                 if out_w: vid_w = int(out_w.decode().strip())
-            except: pass
+            except Exception: pass
 
             wm_pos = USER_SETTINGS.get('wm_pos', 'tr')
             wm_size = int(USER_SETTINGS.get('wm_size', 15))
@@ -438,7 +449,7 @@ try:
             try:
                 res_num = int(''.join(c for c in RESOLUTION if c.isdigit()))
                 scale_vf = f"scale=-2:{res_num},"
-            except:
+            except Exception:
                 scale_vf = ""
             engine_name = "HARDSUB ENGINE"
 
@@ -446,7 +457,7 @@ try:
                 try:
                     res_num = int(''.join(c for c in RESOLUTION if c.isdigit()))
                     scale_prefix = f"scale=-2:{res_num},"
-                except:
+                except Exception:
                     scale_prefix = ""
                 fonts_dir = os.path.abspath("Fonts") if os.path.exists("Fonts") else os.path.abspath("fonts")
                 fonts_dir_escaped = fonts_dir.replace("\\", "/").replace(":", "\\:")
@@ -510,23 +521,29 @@ try:
                                 bar_length = 10
                                 filled = int((perc / 100) * bar_length)
                                 bar = "▰" * filled + "▱" * (bar_length - filled)
-                                prog_text = f"〚 𝗟𝗼𝗮𝗱 〛 {bar} {perc:.2f}%\n〚 𝗦𝗽𝗲𝗲𝗱 〛 {speed:.2f}x\n〚 𝗘𝗧𝗔 〛 ~{get_readable_time(eta)}"
+                                prog_text = (
+                                    f"▸ <i>ᴘʀᴏɢ  :</i> <code>{bar}</code> {perc:.2f}%\n"
+                                    f"▸ <i>ᴇᴛᴀ   :</i> <code>~{get_readable_time(eta)}</code>"
+                                )
+                                footer_text = f"⟡ <i>ꜱᴘᴇᴇᴅ :</i> <code>{speed:.2f}x</code>  •  <i>ᴇɴɢɪɴᴇ :</i> ᴏɴʟɪɴᴇ"
                             else:
-                                prog_text = f"〚 𝗟𝗼𝗮𝗱 〛 Processed: {get_readable_time(cur)}\n〚 𝗦𝗽𝗲𝗲𝗱 〛 Unknown"
-                                
+                                prog_text = f"▸ <i>ᴘʀᴏɢ  :</i> <code>{get_readable_time(cur)}</code>"
+                                footer_text = "⟡ <i>ꜱᴘᴇᴇᴅ :</i> Unknown  •  <i>ᴇɴɢɪɴᴇ :</i> ᴏɴʟɪɴᴇ"
+
+                            cancel_line = f"\n▸ /cancel_{TASK_GID}" if TASK_GID else ""
                             text = (
-                                f"『 ☁️ 𝗖 𝗟 𝗢 𝗨 𝗗   𝗡 𝗢 𝗗 𝗘 』\n"
-                                f"╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n"
-                                f"〚 𝗙𝗶𝗹𝗲 〛 `{RENAME}`\n"
-                                f"〚 𝗧𝗮𝘀𝗸 〛 Processing Frame...\n"
-                                f"{prog_text}\n"
-                                f"╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n"
-                                f"⚡Zoro 𝘌𝗻𝗴𝗶𝗻𝗲 𝘙𝘂𝗻𝗻𝗶𝗻𝗴"
+                                f"㊂ <b>𝐂ʟᴏᴜᴅ 𝐍ᴏᴅᴇ • 𝐏ʀᴏᴄᴇꜱꜱɪɴɢ</b>\n"
+                                f"━━━━━━━━━━━━━━━━━━━❍\n"
+                                f" 〠 <code>{html.escape(str(RENAME))}</code>\n\n"
+                                f"▸ <i>ꜱᴛᴀɢᴇ :</i> Processing Frame...\n"
+                                f"{prog_text}{cancel_line}\n"
+                                f"━━━━━━━━━━━━━━━━━━━❍\n"
+                                f"{footer_text}"
                             )
-                            try: await app.edit_message_text(CHAT_ID, msg_id, text, reply_markup=cancel_kb)
-                            except: pass
+                            try: await app.edit_message_text(CHAT_ID, msg_id, text, reply_markup=cancel_kb, parse_mode=ParseMode.HTML)
+                            except Exception: pass
                             last_up = now
-                    except: pass
+                    except Exception: pass
                     
             await proc.wait()
             
@@ -538,7 +555,7 @@ try:
                     try:
                         with open(thumb_path, "wb") as tf:
                             tf.write(base64.b64decode(thumb_data))
-                    except:
+                    except Exception:
                         thumb_data = None
                 if not thumb_data:
                     cmd_thumb = ['ffmpeg', '-y', '-ss', '00:00:05', '-i', output, '-vf', 'scale=320:-1', '-vframes', '1', thumb_path]
@@ -591,8 +608,12 @@ try:
                         )
                     
                     if target_chat != CHAT_ID:
-                        tag_text = f"\n👤 [User](tg://user?id={USER_ID})" if USER_ID else ""
-                        await app.send_message(CHAT_ID, f"{cap}\n\nFile successfully sent to your Dump Group!{tag_text}")
+                        tag_text = f'\n👤 <a href="tg://user?id={USER_ID}">User</a>' if USER_ID else ""
+                        try:
+                            from pyrogram.enums import ParseMode
+                            await app.send_message(CHAT_ID, f"{cap}\n\nFile successfully sent to your Dump Group!{tag_text}", parse_mode=ParseMode.HTML)
+                        except Exception:
+                            await app.send_message(CHAT_ID, f"{cap}\n\nFile successfully sent to your Dump Group!{tag_text}")
                         
                     await app.delete_messages(CHAT_ID, msg_id)
                 except Exception as e:
