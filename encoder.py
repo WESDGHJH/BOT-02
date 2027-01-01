@@ -557,13 +557,13 @@ try:
                             tf.write(base64.b64decode(thumb_data))
                     except Exception:
                         thumb_data = None
-                if not thumb_data:
+                if not thumb_data and USER_SETTINGS.get('auto_thumb') == 'ON':
                     cmd_thumb = ['ffmpeg', '-y', '-ss', '00:00:05', '-i', output, '-vf', 'scale=320:-1', '-vframes', '1', thumb_path]
                     t_proc = await asyncio.create_subprocess_exec(*cmd_thumb, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
                     await t_proc.wait()
                 has_thumb = os.path.exists(thumb_path)
 
-                if has_thumb:
+                if has_thumb and TASK_TYPE != "compress":
                     ext = os.path.splitext(output)[1].lower()
                     final_out = output + ".tmp"
                     if ext == ".mkv":
